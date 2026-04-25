@@ -14,6 +14,9 @@ from app.ml.recognizer import DISTANCE_THRESHOLD, recognize_user
 
 logger = logging.getLogger(__name__)
 
+_MAX_CONSENSUS_FRAMES = 3
+_MIN_CONSENSUS_MATCHES = 2
+
 
 def authenticate_user(
     frame: np.ndarray,
@@ -74,7 +77,15 @@ def authenticate_user(
         return _denied("No enrolled face prototypes available.", liveness=True)
 
     try:
-        recognition = recognize_user(embedding, prototype_embeddings)
+        recognition_candidates = [recognize_user(embedding, prototype_embeddings)]
+        for sample in _consensus_frames(frame, liveness_frames):
+            sample_embedding = _embedding_from_frame(sample)
+            if sample_embedding is None:
+                continue
+            recognition_candidates.append(recognize_user(sample_embedding, prototype_embeddings))
+            if len(recognition_candidates) >= _MAX_CONSENSUS_FRAMES:
+                break
+        recognition = _pick_consistent_recognition(recognition_candidates)
     except Exception as exc:
         logger.error("Recognition raised: %s", exc)
         return _denied("Face recognition failed.", liveness=True)
@@ -170,6 +181,65 @@ def _denied(detail: str, liveness: bool) -> Dict[str, Any]:
         "confidence": 0.0,
         "detail": detail,
     }
+
+
+def _consensus_frames(frame: np.ndarray, liveness_frames: Optional[List[np.ndarray]]) -> List[np.ndarray]:
+    frames: List[np.ndarray] = []
+    for sample in list(liveness_frames or [])[-2:]:
+        if sample is frame:
+            continue
+        if sample is not None and isinstance(sample, np.ndarray) and sample.size:
+            frames.append(sample)
+    return frames
+
+
+def _embedding_from_frame(frame: np.ndarray) -> Optional[np.ndarray]:
+    detection = detect_face(frame)
+    if not isinstance(detection, dict) or detection.get("error"):
+        return None
+    return generate_embedding(detection.get("face_crop"))
+
+
+def _pick_consistent_recognition(candidates: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not candidates:
+        return {"user": "unknown", "confidence": 0.0, "distance": 9.9, "method": "no_candidates"}
+
+    if len(candidates) == 1:
+        return candidates[0]
+
+    known = [candidate for candidate in candidates if str(candidate.get("user") or "unknown") != "unknown"]
+    if not known:
+        best_unknown = min(candidates, key=lambda item: _float_value(item.get("distance"), 9.9))
+        return {
+            "user": "unknown",
+            "confidence": 0.0,
+            "distance": _float_value(best_unknown.get("distance"), 9.9),
+            "method": "no_consensus",
+        }
+
+    users = {str(candidate.get("user")) for candidate in known}
+    if len(users) > 1:
+        best = min(known, key=lambda item: _float_value(item.get("distance"), 9.9))
+        return {
+            "user": "unknown",
+            "confidence": 0.0,
+            "distance": _float_value(best.get("distance"), 9.9),
+            "method": "identity_conflict",
+        }
+
+    if len(known) < _MIN_CONSENSUS_MATCHES:
+        best = min(known, key=lambda item: _float_value(item.get("distance"), 9.9))
+        return {
+            "user": "unknown",
+            "confidence": 0.0,
+            "distance": _float_value(best.get("distance"), 9.9),
+            "method": "insufficient_consensus",
+        }
+
+    return min(
+        known,
+        key=lambda item: (_float_value(item.get("distance"), 9.9), -_float_value(item.get("confidence"), 0.0)),
+    )
 
 
 def _float_value(value: Any, default: float) -> float:

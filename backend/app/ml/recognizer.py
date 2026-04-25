@@ -17,6 +17,8 @@ LABELS_PATH = MODEL_DIR / "label_map.json"
 
 DISTANCE_THRESHOLD = 0.9
 SVM_PROB_THRESHOLD = 0.55
+AMBIGUITY_MARGIN = 0.05
+MIN_EUCLIDEAN_CONFIDENCE = 0.10
 
 _model_lock = threading.RLock()
 _svm_model: Optional[object] = None
@@ -31,11 +33,13 @@ def recognize_user(embedding: np.ndarray, prototype_embeddings: Dict[str, List[n
     if not prototype_embeddings:
         return _unknown(9.9, "no_prototypes")
 
-    best_user, best_distance = _nearest_prototype(query, prototype_embeddings)
+    best_user, best_distance, second_user, second_distance = _nearest_prototype(query, prototype_embeddings)
     if best_user == "unknown" or not np.isfinite(best_distance):
         return _unknown(9.9, "no_prototypes")
     if best_distance > DISTANCE_THRESHOLD:
         return _unknown(best_distance, "euclidean")
+    if second_user != "unknown" and (second_distance - best_distance) < AMBIGUITY_MARGIN:
+        return _unknown(best_distance, "ambiguity")
 
     with _model_lock:
         svm, label_map = _load_classifier_locked()
@@ -53,6 +57,8 @@ def recognize_user(embedding: np.ndarray, prototype_embeddings: Dict[str, List[n
                 logger.warning("SVM prediction failed; using Euclidean confidence: %s", exc)
 
     confidence = _distance_confidence(best_distance)
+    if confidence < MIN_EUCLIDEAN_CONFIDENCE:
+        return _unknown(best_distance, "low_confidence")
     return {
         "user": best_user,
         "confidence": round(confidence, 4),
@@ -121,19 +127,30 @@ def _normalize_embedding(embedding: Any) -> Optional[np.ndarray]:
     return (vector / norm).astype(np.float32)
 
 
-def _nearest_prototype(query: np.ndarray, prototypes: Dict[str, List[np.ndarray]]) -> Tuple[str, float]:
-    best_user = "unknown"
-    best_distance = float("inf")
+def _nearest_prototype(query: np.ndarray, prototypes: Dict[str, List[np.ndarray]]) -> Tuple[str, float, str, float]:
+    user_distances: Dict[str, float] = {}
     for name, embeddings in (prototypes or {}).items():
+        user_name = str(name)
         for embedding in embeddings or []:
             prototype = _normalize_embedding(embedding)
             if prototype is None:
                 continue
             distance = float(np.linalg.norm(query - prototype))
-            if distance < best_distance:
-                best_user = str(name)
-                best_distance = distance
-    return best_user, best_distance
+            current = user_distances.get(user_name, float("inf"))
+            if distance < current:
+                user_distances[user_name] = distance
+
+    best_user = "unknown"
+    best_distance = float("inf")
+    second_user = "unknown"
+    second_distance = float("inf")
+    for user_name, distance in user_distances.items():
+        if distance < best_distance:
+            second_user, second_distance = best_user, best_distance
+            best_user, best_distance = user_name, distance
+        elif distance < second_distance:
+            second_user, second_distance = user_name, distance
+    return best_user, best_distance, second_user, second_distance
 
 
 def _distance_confidence(distance: float) -> float:
