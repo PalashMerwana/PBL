@@ -77,6 +77,15 @@ def create_app():
         db.session.execute(_text("PRAGMA synchronous=NORMAL"))
         db.session.commit()
 
+    try:
+        from app.ml.face_detector import warmup as warmup_detector
+        from app.ml.embedder import warmup as warmup_embedder
+
+        warmup_detector()
+        warmup_embedder()
+    except Exception as exc:
+        logging.getLogger(__name__).warning("ML startup warmup failed: %s", exc)
+
     # ------------------------------------------------------------------
     # Hardware GPIO / I2C cleanup on process exit
     # ------------------------------------------------------------------
