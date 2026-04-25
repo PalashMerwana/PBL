@@ -285,8 +285,8 @@ def authenticate():
 
         if not image_file:
             return jsonify({"error": "No image provided"}), 400
-        if challenge not in ("BLINK", "LEFT", "RIGHT", "UP", "DOWN"):
-            return jsonify({"error": "challenge must be BLINK, LEFT, RIGHT, UP, or DOWN"}), 400
+        if challenge != "BLINK":
+            return jsonify({"error": "challenge must be BLINK"}), 400
         try:
             issued_at = float(issued_at)
         except (TypeError, ValueError):

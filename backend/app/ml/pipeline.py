@@ -15,7 +15,7 @@ from app.ml.recognizer import DISTANCE_THRESHOLD, recognize_user
 logger = logging.getLogger(__name__)
 
 _MAX_CONSENSUS_FRAMES = 3
-_MIN_CONSENSUS_MATCHES = 2
+_HIGH_CONFIDENCE_SINGLE_MATCH = 0.50
 
 
 def authenticate_user(
@@ -227,13 +227,15 @@ def _pick_consistent_recognition(candidates: List[Dict[str, Any]]) -> Dict[str, 
             "method": "identity_conflict",
         }
 
-    if len(known) < _MIN_CONSENSUS_MATCHES:
+    if len(known) == 1:
         best = min(known, key=lambda item: _float_value(item.get("distance"), 9.9))
+        if _float_value(best.get("confidence"), 0.0) >= _HIGH_CONFIDENCE_SINGLE_MATCH:
+            return best
         return {
             "user": "unknown",
             "confidence": 0.0,
             "distance": _float_value(best.get("distance"), 9.9),
-            "method": "insufficient_consensus",
+            "method": "low_single_match_confidence",
         }
 
     return min(

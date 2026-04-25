@@ -33,4 +33,4 @@ mediapipe==0.10.14
 # ── Hardware (Pi 5) ───────────────────────────────────────────────────────────
 smbus2==0.4.3
 # CRITICAL FIX: Use rpi-lgpio instead of RPi.GPIO for Raspberry Pi 5 (RP1 chip)
-rpi-lgpio==0.6
+rpi-lgpio==0.6; sys_platform == "linux"

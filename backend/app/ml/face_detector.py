@@ -17,6 +17,8 @@ _RIGHT_EYE = 263
 _NOSE = 1
 _MOUTH_LEFT = 61
 _MOUTH_RIGHT = 291
+_LEFT_EYE_EAR = (33, 160, 158, 133, 153, 144)
+_RIGHT_EYE_EAR = (362, 385, 387, 263, 373, 380)
 
 _landmarker = None
 _landmarker_lock = threading.RLock()
@@ -83,6 +85,19 @@ def _pixel(face_landmarks: Any, index: int, width: int, height: int) -> Tuple[in
     x = int(round(float(lm.x) * width))
     y = int(round(float(lm.y) * height))
     return max(0, min(width - 1, x)), max(0, min(height - 1, y))
+
+
+def _eye_aspect_ratio(face_landmarks: Any, indices: Tuple[int, int, int, int, int, int], width: int, height: int) -> float:
+    try:
+        points = [np.asarray(_pixel(face_landmarks, index, width, height), dtype=np.float32) for index in indices]
+        vertical_1 = float(np.linalg.norm(points[1] - points[5]))
+        vertical_2 = float(np.linalg.norm(points[2] - points[4]))
+        horizontal = float(np.linalg.norm(points[0] - points[3]))
+        if horizontal <= 1e-6:
+            return 0.0
+        return (vertical_1 + vertical_2) / (2.0 * horizontal)
+    except Exception:
+        return 0.0
 
 
 def detect_face(frame: np.ndarray) -> Optional[Dict[str, Any]]:
@@ -153,6 +168,8 @@ def detect_face(frame: np.ndarray) -> Optional[Dict[str, Any]]:
         "nose": _pixel(face_landmarks, _NOSE, width, height),
         "mouth_left": _pixel(face_landmarks, _MOUTH_LEFT, width, height),
         "mouth_right": _pixel(face_landmarks, _MOUTH_RIGHT, width, height),
+        "left_eye_ear": _eye_aspect_ratio(face_landmarks, _LEFT_EYE_EAR, width, height),
+        "right_eye_ear": _eye_aspect_ratio(face_landmarks, _RIGHT_EYE_EAR, width, height),
     }
 
     return {
